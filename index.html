@@ -232,6 +232,17 @@ td{padding:8px 11px;vertical-align:middle}
   .ledger-cards{grid-template-columns:1fr 1fr}
   .ledger-tabs{padding:0 18px}
 }
+
+/* ═══ RECURRING FLAGS ═══ */
+.rec-flag{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:9px 13px;margin-bottom:18px;border:1px solid var(--rule-strong);border-left:4px solid var(--rust);background:var(--gold-pale);font-family:var(--font-mono);font-size:11.5px}
+.rec-flag.ok{border-left-color:var(--forest);background:var(--forest-pale);color:var(--forest-deep)}
+.rec-flag .rec-title{font-weight:600;color:var(--rust-deep)}
+.rec-flag.ok .rec-title{color:var(--forest-deep)}
+.rec-chip{background:var(--paper-raised);border:1px solid #e0bba2;border-radius:20px;padding:2px 10px;color:var(--rust-deep)}
+.rec-row{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--rule);font-size:12.5px}
+.rec-row:last-child{border-bottom:none}
+.rec-row .rec-main{flex:1;min-width:0}
+.rec-row .rec-sub{font-family:var(--font-mono);font-size:10.5px;color:var(--ink-soft)}
 </style>
 </head>
 <body>
@@ -281,6 +292,7 @@ td{padding:8px 11px;vertical-align:middle}
 </div>
 
 <div id="page-dashboard" class="page active">
+  <div id="recurring-flags"></div>
   <div class="section-label">This month <span id="dash-month-label" style="font-weight:600"></span></div>
   <div class="ledger-cards" id="dash-cards-month" style="margin-bottom:22px"></div>
   <div class="section-label">All-time</div>
@@ -454,6 +466,46 @@ td{padding:8px 11px;vertical-align:middle}
   </div>
   <div id="plans-list" style="margin-bottom:30px"></div>
   <div id="cs-groups"></div>
+</div>
+
+<div class="modal-overlay" id="modal-recurring">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title" id="rc-title">Recurring entries</div>
+      <button class="modal-close" onclick="closeModal('modal-recurring')">×</button>
+    </div>
+    <div class="modal-body" id="rc-list-view"></div>
+    <div class="modal-body" id="rc-form-view" style="display:none">
+      <div class="form-row">
+        <div class="field"><label>Person / payee (as named in ledger)</label><input type="text" id="rc-name" list="people-list" placeholder="e.g. Lye Tin Fong"></div>
+        <div class="field"><label>Category</label><select id="rc-cat"></select></div>
+      </div>
+      <div class="form-row full">
+        <div class="field"><label>Label (optional)</label><input type="text" id="rc-label" placeholder="e.g. Rent, Pru insurance"></div>
+      </div>
+      <div class="form-row">
+        <div class="field"><label>When</label>
+          <select id="rc-rule" onchange="rcRuleChanged()">
+            <option value="day">A fixed day of the month</option>
+            <option value="lastwd">Last working day of the month</option>
+          </select>
+        </div>
+        <div class="field" id="rc-day-wrap"><label>Day of month</label><input type="number" id="rc-day" min="1" max="31" placeholder="13"></div>
+      </div>
+      <div class="form-row full" id="rc-next-wrap">
+        <div class="field"><label style="text-transform:none;letter-spacing:0;font-size:12px"><input type="checkbox" id="rc-next" style="width:auto;margin-right:6px">If that day is a weekend or Singapore public holiday, use the next working day</label></div>
+      </div>
+      <div style="font-size:11px;color:var(--ink-soft)">It is flagged on the Overview page when that date has passed and there is no entry with this person and category in that month.</div>
+    </div>
+    <div class="modal-footer" id="rc-foot-list">
+      <button class="btn ghost" onclick="closeModal('modal-recurring')">Close</button>
+      <button class="btn" onclick="openRecurringForm(null)">+ Add recurring</button>
+    </div>
+    <div class="modal-footer" id="rc-foot-form" style="display:none">
+      <button class="btn ghost" onclick="openRecurringManager()">Back</button>
+      <button class="btn" onclick="saveRecurring()">Save</button>
+    </div>
+  </div>
 </div>
 
 <div class="modal-overlay" id="modal-plan">
@@ -731,6 +783,26 @@ let db = { transfers: [], rates: [], plans: [], lendPlans: [] };
 const PROXY_URL = 'https://emelco-proxy.rchbas.workers.dev';
 const PROXY_SECRET = 'pb_9f3a7c2e1d8b4f60';
 const GH_FILE = 'passbook_data.json';
+
+// ===== Singapore public holidays (MOM). Includes the Monday "in lieu" days. Add new years here. =====
+const SG_HOLIDAYS = new Set([
+  // 2026
+  '2026-01-01','2026-02-17','2026-02-18','2026-03-21','2026-04-03','2026-05-01','2026-05-27',
+  '2026-05-31','2026-06-01','2026-08-09','2026-08-10','2026-11-08','2026-11-09','2026-12-25',
+  // 2027
+  '2027-01-01','2027-02-06','2027-02-07','2027-02-08','2027-03-10','2027-03-26','2027-05-01',
+  '2027-05-17','2027-05-20','2027-08-09','2027-10-28','2027-12-25'
+]);
+function defaultRecurring(){
+  return [
+    {id:'rec-rent',label:'Rent',name:'Lye Tin Fong',category:'Rent',rule:'day',day:13,nextWd:false},
+    {id:'rec-salary',label:'Salary',name:'MBS',category:'Salary',rule:'lastwd',day:null,nextWd:false},
+    {id:'rec-tax',label:'Income tax',name:'IRAS',category:'Tax',rule:'day',day:6,nextWd:true},
+    {id:'rec-pru',label:'Pru insurance',name:'Zerrin',category:'Insurance',rule:'day',day:16,nextWd:false},
+    {id:'rec-mina',label:'Allowance',name:'Mina',category:'Allowance',rule:'day',day:2,nextWd:false},
+    {id:'rec-clarice',label:'Rent',name:'Clarice',category:'Rent',rule:'day',day:17,nextWd:false}
+  ];
+}
 const GH_API = `${PROXY_URL}/contents/${GH_FILE}`;
 let ghSha = null;
 let isSyncing = false;
@@ -815,6 +887,7 @@ async function loadData(){
       if(!db.plans) db.plans=[];
       if(!db.lendPlans) db.lendPlans=[];
       if(!db.dismissedDupes) db.dismissedDupes=[];
+      if(!db.recurring) db.recurring=defaultRecurring();
       localStorage.setItem(STORE_KEY, JSON.stringify(db));
       setSyncStatus('✓ Synced', 'var(--forest-deep)');
     } else if(metaRes.status === 404){
@@ -850,6 +923,9 @@ function loadLocalOrSeed(){
   }
   if(!db.dismissedDupes){
     db.dismissedDupes = [];
+  }
+  if(!db.recurring){
+    db.recurring = defaultRecurring();
   }
 }
 
@@ -1899,6 +1975,142 @@ function renderIppPlans(){
   box.innerHTML=totals+group('loans','Bank loans',loans,true)+group('purchases','Instalment purchases',purchases,false,purchRem>0?`— ${fmtSGD(purchRem)} remaining`:'');
 }
 
+
+// ===== Recurring entries: due dates, missing-entry flag, manager =====
+function todaySG(){return new Date().toLocaleDateString('en-CA',{timeZone:'Asia/Singapore'});}
+function isoOf(y,m0,d){return new Date(Date.UTC(y,m0,d)).toISOString().slice(0,10);}
+function isWorkday(y,m0,d){
+  const wd=new Date(Date.UTC(y,m0,d)).getUTCDay();
+  return wd!==0&&wd!==6&&!SG_HOLIDAYS.has(isoOf(y,m0,d));
+}
+// Due date of a recurring item inside month ym ('YYYY-MM')
+function recDue(rec,ym){
+  const [y,m]=ym.split('-').map(Number);
+  const last=new Date(Date.UTC(y,m,0)).getUTCDate();
+  let d;
+  if(rec.rule==='lastwd'){
+    d=last;
+    while(d>1&&!isWorkday(y,m-1,d))d--;
+  }else{
+    d=Math.min(Math.max(parseInt(rec.day,10)||1,1),last);
+    if(rec.nextWd)while(d<last&&!isWorkday(y,m-1,d))d++;
+  }
+  return isoOf(y,m-1,d);
+}
+function recHasEntry(rec,ym){
+  const nm=normName(rec.name).toLowerCase();
+  return db.transfers.some(t=>t.date&&t.date.startsWith(ym)&&t.category===rec.category&&normName(t.name).toLowerCase()===nm);
+}
+function addMonthYM(ym,n){
+  const [y,m]=ym.split('-').map(Number);
+  return new Date(Date.UTC(y,m-1+n,1)).toISOString().slice(0,7);
+}
+function recLabel(rec){return (rec.label||rec.category)+' · '+rec.name;}
+function recNextDue(rec){
+  const today=todaySG(),cur=today.slice(0,7);
+  const c=recDue(rec,cur);
+  return c>=today?c:recDue(rec,addMonthYM(cur,1));
+}
+function recMissing(){
+  const today=todaySG(),cur=today.slice(0,7),prev=addMonthYM(cur,-1);
+  const out=[];
+  (db.recurring||[]).forEach(rec=>{
+    [prev,cur].forEach(ym=>{
+      const due=recDue(rec,ym);
+      if(due<today&&!recHasEntry(rec,ym))out.push({rec,ym,due});
+    });
+  });
+  return out.sort((a,b)=>a.due.localeCompare(b.due));
+}
+function fmtDueShort(iso){
+  const [y,m,d]=iso.split('-').map(Number);
+  return d+' '+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][m-1];
+}
+function renderRecurring(){
+  const box=document.getElementById('recurring-flags');
+  if(!box)return;
+  const manage=`<button class="btn ghost sm" style="margin-left:auto" onclick="openRecurringManager()">Manage recurring</button>`;
+  if(!(db.recurring||[]).length){
+    box.innerHTML=`<div class="rec-flag ok"><span class="rec-title">No recurring entries set up</span>${manage}</div>`;
+    return;
+  }
+  const miss=recMissing();
+  if(!miss.length){
+    box.innerHTML=`<div class="rec-flag ok"><span class="rec-title">✓ Recurring entries up to date</span>${manage}</div>`;
+    return;
+  }
+  box.innerHTML=`<div class="rec-flag"><span class="rec-title">⚑ No entry yet:</span>${
+    miss.map(x=>`<span class="rec-chip" title="${recLabel(x.rec)}">${recLabel(x.rec)} — due ${fmtDueShort(x.due)}</span>`).join('')
+  }${manage}</div>`;
+}
+let editingRecId=null;
+function openRecurringManager(){
+  document.getElementById('rc-title').textContent='Recurring entries';
+  document.getElementById('rc-list-view').style.display='block';
+  document.getElementById('rc-form-view').style.display='none';
+  document.getElementById('rc-foot-list').style.display='flex';
+  document.getElementById('rc-foot-form').style.display='none';
+  const list=db.recurring||[];
+  document.getElementById('rc-list-view').innerHTML=list.length?list.map(r=>{
+    const rule=r.rule==='lastwd'?'Last working day':`Day ${r.day}${r.nextWd?' (next working day if weekend/holiday)':''}`;
+    return `<div class="rec-row">
+      <div class="rec-main"><strong>${recLabel(r)}</strong><div class="rec-sub">${rule} · next due ${fmtDueShort(recNextDue(r))}</div></div>
+      <button class="btn ghost sm" onclick="openRecurringForm('${r.id}')">Edit</button>
+      <button class="btn sm danger" onclick="deleteRecurring('${r.id}')">×</button>
+    </div>`;
+  }).join(''):'<div style="color:var(--ink-soft);font-size:12px">Nothing set up yet — use + Add recurring.</div>';
+  document.getElementById('modal-recurring').classList.add('open');
+}
+function rcRuleChanged(){
+  const lastwd=document.getElementById('rc-rule').value==='lastwd';
+  document.getElementById('rc-day-wrap').style.display=lastwd?'none':'block';
+  document.getElementById('rc-next-wrap').style.display=lastwd?'none':'block';
+}
+function openRecurringForm(id){
+  editingRecId=id;
+  const r=id?(db.recurring||[]).find(x=>x.id===id):null;
+  updatePeopleList();
+  const sel=document.getElementById('rc-cat');
+  sel.innerHTML=[...document.getElementById('f-category').options].map(o=>`<option>${o.value||o.text}</option>`).join('');
+  document.getElementById('rc-title').textContent=r?'Edit recurring entry':'New recurring entry';
+  document.getElementById('rc-name').value=r?r.name:'';
+  sel.value=r?r.category:'Rent';
+  document.getElementById('rc-label').value=r?(r.label||''):'';
+  document.getElementById('rc-rule').value=r?r.rule:'day';
+  document.getElementById('rc-day').value=r&&r.day?r.day:'';
+  document.getElementById('rc-next').checked=!!(r&&r.nextWd);
+  rcRuleChanged();
+  document.getElementById('rc-list-view').style.display='none';
+  document.getElementById('rc-form-view').style.display='block';
+  document.getElementById('rc-foot-list').style.display='none';
+  document.getElementById('rc-foot-form').style.display='flex';
+}
+function saveRecurring(){
+  const name=normName(document.getElementById('rc-name').value);
+  const category=document.getElementById('rc-cat').value;
+  const rule=document.getElementById('rc-rule').value;
+  const day=parseInt(document.getElementById('rc-day').value,10)||null;
+  if(!name){alert('Please enter the person / payee name.');return;}
+  if(rule==='day'&&(!day||day<1||day>31)){alert('Please enter a day of the month between 1 and 31.');return;}
+  const rec={
+    id:editingRecId||uid(),
+    label:document.getElementById('rc-label').value.trim(),
+    name,category,rule,
+    day:rule==='day'?day:null,
+    nextWd:rule==='day'&&document.getElementById('rc-next').checked
+  };
+  if(!db.recurring)db.recurring=[];
+  if(editingRecId)db.recurring=db.recurring.map(x=>x.id===editingRecId?rec:x);
+  else db.recurring.push(rec);
+  save();renderRecurring();openRecurringManager();
+}
+function deleteRecurring(id){
+  const r=(db.recurring||[]).find(x=>x.id===id);
+  if(!r||!confirm('Remove "'+recLabel(r)+'" from recurring entries? Your ledger entries are not deleted.'))return;
+  db.recurring=db.recurring.filter(x=>x.id!==id);
+  save();renderRecurring();openRecurringManager();
+}
+
 function fmtForeign(n,ccy){return(parseFloat(n)||0).toLocaleString('en-SG',{minimumFractionDigits:2,maximumFractionDigits:2})+' '+ccy}
 function sgdEquiv(tx){
   if(tx.ccy==='SGD')return parseFloat(tx.foreignAmt)||0;
@@ -1913,6 +2125,7 @@ function getLatestRate(ccy){
 function getPeople(){return[...new Set(db.transfers.filter(t=>!cardTx(t)).map(t=>t.name))].sort()}
 
 function renderDashboard(){
+  renderRecurring();
   const now=new Date();
   const thisMonth=now.toISOString().slice(0,7);
   const outAll=db.transfers.filter(t=>t.dir==='OUT'&&t.category!=='Self-Transfer'&&t.internal!=='Y');
