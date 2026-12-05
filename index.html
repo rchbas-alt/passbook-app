@@ -333,6 +333,7 @@ td{padding:8px 11px;vertical-align:middle}
   <div class="section-label">Current rates — 1 SGD = X foreign</div>
   <div class="rate-grid" id="rate-grid"></div>
   <div class="section-label">Rate history</div>
+  <div style="display:flex;justify-content:flex-end;margin-bottom:8px"><button class="btn ghost sm" onclick="fillRatesFromLedger()" title="Adds one point per currency per month, averaged from your ledger entries">Fill from ledger</button></div>
   <div class="passbook"><table>
     <thead><tr>
       <th>Date</th><th>Currency</th><th>1 SGD =</th><th>1 foreign =</th>
@@ -2035,6 +2036,43 @@ function renderFX(){
       <td><button class="btn sm danger" onclick="deleteRate('${r.id}')">×</button></td>
     </tr>`).join('');
 }
+// A typed-in ledger rate becomes a rate-history point (and updates the card if it is the newest date).
+function addRateFromEntry(tx){
+  if(!tx||!tx.ccy||tx.ccy==='SGD')return;
+  const r=parseFloat(tx.rate);
+  if(!(r>0))return;
+  const dup=db.rates.some(x=>x.ccy===tx.ccy&&x.date===tx.date&&Math.abs(parseFloat(x.rate)-r)<1e-6);
+  if(dup)return;
+  // unshift so that, on the same date, the entry saved last is treated as the latest
+  db.rates.unshift({id:uid(),date:tx.date,ccy:tx.ccy,rate:r,platform:tx.platform||'Ledger',note:'From ledger entry'});
+}
+// One-time catch-up: one point per currency per month (average of that month's ledger rates).
+// Skips months that already have a rate, and the flat 41.0 PHP placeholder used on older entries.
+function fillRatesFromLedger(){
+  const have=new Set(db.rates.map(r=>r.ccy+'|'+r.date.slice(0,7)));
+  const groups={};
+  db.transfers.forEach(t=>{
+    if(!t.ccy||t.ccy==='SGD'||!t.date)return;
+    const r=parseFloat(t.rate);
+    if(!(r>0)||r===1)return;
+    if(t.ccy==='PHP'&&r===41)return;
+    const k=t.ccy+'|'+t.date.slice(0,7);
+    if(have.has(k))return;
+    (groups[k]=groups[k]||[]).push({date:t.date,rate:r,platform:t.platform});
+  });
+  const pts=Object.entries(groups).map(([k,arr])=>{
+    const ccy=k.split('|')[0];
+    const avg=arr.reduce((a,x)=>a+x.rate,0)/arr.length;
+    const date=arr.map(x=>x.date).sort().slice(-1)[0];
+    return{id:uid(),date,ccy,rate:Math.round(avg*10000)/10000,platform:'Ledger',note:`Monthly avg from ledger (${arr.length} entr${arr.length===1?'y':'ies'})`};
+  });
+  if(!pts.length){alert('Nothing to add — every month with a ledger rate already has a rate in the history.');return;}
+  const byCcy={};pts.forEach(p=>byCcy[p.ccy]=(byCcy[p.ccy]||0)+1);
+  const summary=Object.entries(byCcy).map(([c,n])=>`${c}: ${n}`).join(', ');
+  if(!confirm(`Add ${pts.length} monthly rate points from your ledger?\n${summary}\n\nYou can delete any point afterwards with the × button.`))return;
+  db.rates.push(...pts);
+  save();renderFX();
+}
 function saveQuickRate(ccy){
   const val=parseFloat(document.getElementById('quick-rate-'+ccy).value);
   if(!val||val<=0)return;
@@ -2356,6 +2394,7 @@ function saveTx(){
   if(dupOf&&!confirm(`This looks like a duplicate of an existing entry:\n${dupOf.date} · ${dupOf.name} · ${dupOf.ccy} ${dupOf.foreignAmt}\n\nSave anyway?`))return;
   if(editingId){db.transfers=db.transfers.map(t=>t.id===editingId?tx:t);}
   else{db.transfers.push(tx);}
+  if(manualRate)addRateFromEntry(tx);
   save();closeModal('modal-tx');renderDashboard();renderTransfers();
 }
 function deleteTx(id){if(confirm('Delete this entry?')){db.transfers=db.transfers.filter(t=>t.id!==id);save();renderTransfers();renderDashboard();}}
