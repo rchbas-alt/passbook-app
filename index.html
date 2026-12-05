@@ -1696,12 +1696,13 @@ function detectOcbcIppSeries(){
     const leftMonths=Math.max(s.tenure-last.idx,0);
     const principalPaid=s.entries.reduce((sum,e)=>sum+e.amount,0);
     const interestPaid=s.entries.reduce((sum,e)=>sum+e.interest,0);
-    let principalLeft=null,interestLeft=null,annualRatePct=null;
+    let principalLeft=null,interestLeft=null,annualRatePct=null,instalM=null;
     if(leftMonths===0){principalLeft=0;interestLeft=0;}
     else{
       const est=estimateAmort(s.entries);
       if(est){
         const{r,M}=est;
+        instalM=M;
         principalLeft=M*(1-Math.pow(1+r,-leftMonths))/r;
         interestLeft=leftMonths*M-principalLeft;
         annualRatePct=r*12*100;
@@ -1717,7 +1718,9 @@ function detectOcbcIppSeries(){
       principalLeft,interestLeft,annualRatePct,
       firstDate:s.entries[0].date,
       lastDate:last.date,
-      monthlyAmount:last.amount
+      monthlyAmount:last.amount,
+      // full monthly instalment (principal + interest), as shown on the bank statement
+      monthlyInstalment:instalM!=null?instalM:(last.amount+(last.interest||0))
     };
   });
 }
@@ -1799,9 +1802,11 @@ function ippCardHtml(s,loan){
   const totalPrincipal=s.principalLeft!=null?s.principalPaid+s.principalLeft:null;
   const totalInterest=s.interestLeft!=null?s.interestPaid+s.interestLeft:null;
   const doneTag=done?' <span style="font-weight:400">· completed</span>':'';
+  const instal=s.monthlyInstalment!=null?s.monthlyInstalment:s.monthlyAmount;
+  const remaining=(s.principalLeft!=null&&s.interestLeft!=null)?s.principalLeft+s.interestLeft:null;
   return`<div class="ledger-cards" style="margin-bottom:8px${done?';opacity:.6':''}">
     <div class="lcard">
-      <div class="lcard-label">${s.bank} · ${s.label} <span style="font-weight:400">(${s.tenure} mo · ~${fmtSGD(s.monthlyAmount)}/mo${rateNote})</span>${doneTag}</div>
+      <div class="lcard-label">${s.bank} · ${s.label} <span style="font-weight:400">(${s.tenure} mo · ~${fmtSGD(instal)}/mo${rateNote})</span>${doneTag}</div>
       <div class="lcard-value">${s.leftMonths} mo left</div>
       <div class="lcard-sub">${s.paidMonths} / ${s.totalMonths} months paid</div>
     </div>
@@ -1814,6 +1819,11 @@ function ippCardHtml(s,loan){
       <div class="lcard-label">Interest left</div>
       <div class="lcard-value">${interestLeftStr}</div>
       <div class="lcard-sub">paid ${fmtSGD(s.interestPaid)}${totalInterest!=null?' of '+fmtSGD(totalInterest):''}</div>
+    </div>
+    <div class="lcard">
+      <div class="lcard-label">Remaining instalment</div>
+      <div class="lcard-value">${remaining!=null?fmtSGD(remaining):'—'}</div>
+      <div class="lcard-sub">${s.leftMonths} × ${fmtSGD(instal)}</div>
     </div>`:''}
   </div>`;
 }
@@ -1839,7 +1849,19 @@ function renderIppPlans(){
     const dn=done.length?`<details ${window._ippOpen[key]?'open':''} ontoggle="window._ippOpen['${key}']=this.open" style="margin-bottom:8px"><summary style="cursor:pointer;font-family:var(--font-mono);font-size:10.5px;color:var(--ink-soft);padding:6px 2px">Completed (${done.length}) — click to show history</summary><div class="plan-cards" style="margin-top:6px">${done.map(s=>ippCardHtml(s,loan)).join('')}</div></details>`:'';
     return hd+act+dn;
   };
-  box.innerHTML=group('loans','Bank loans (with interest)',loans,true)+group('purchases','Instalment purchases (0%)',purchases,false);
+  // Totals strip (active plans only; completed plans are 0 anyway)
+  const sum=(list,f)=>list.filter(s=>s.leftMonths>0).reduce((a,s)=>a+(f(s)||0),0);
+  const actLoans=loans.filter(s=>s.leftMonths>0).length;
+  const loanP=sum(loans,s=>s.principalLeft),loanI=sum(loans,s=>s.interestLeft);
+  const loanRem=loanP+loanI;
+  const purchRem=sum(purchases,s=>s.principalLeft);
+  const totals=`<div class="plan-cards"><div class="ledger-cards" style="margin-bottom:6px">
+    <div class="lcard"><div class="lcard-label">Principal left</div><div class="lcard-value">${fmtSGD(loanP)}</div><div class="lcard-sub">${actLoans} bank loan${actLoans===1?'':'s'}</div></div>
+    <div class="lcard"><div class="lcard-label">Interest left</div><div class="lcard-value">${fmtSGD(loanI)}</div><div class="lcard-sub">${actLoans} bank loan${actLoans===1?'':'s'}</div></div>
+    <div class="lcard"><div class="lcard-label">Remaining instalment</div><div class="lcard-value">${fmtSGD(loanRem)}</div><div class="lcard-sub">principal + interest</div></div>
+    <div class="lcard"><div class="lcard-label">All plans remaining</div><div class="lcard-value">${fmtSGD(loanRem+purchRem)}</div><div class="lcard-sub">incl. ${fmtSGD(purchRem)} 0% purchases</div></div>
+  </div></div>`;
+  box.innerHTML=totals+group('loans','Bank loans (with interest)',loans,true)+group('purchases','Instalment purchases (0%)',purchases,false);
 }
 
 function fmtForeign(n,ccy){return(parseFloat(n)||0).toLocaleString('en-SG',{minimumFractionDigits:2,maximumFractionDigits:2})+' '+ccy}
