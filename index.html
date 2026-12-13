@@ -20,14 +20,14 @@
 body{font-family:var(--font-sans);background:var(--paper);color:var(--ink);font-size:14px;line-height:1.5;min-height:100vh}
 
 /* ═══ HEADER ═══ */
-.masthead{background:var(--navy-pale);color:var(--navy);padding:22px 32px 18px;border-bottom:4px double #8b97aa}
+.masthead{background:#eee6d3;color:var(--ink);padding:22px 32px 18px;border-bottom:4px double var(--rule-strong)}
 .masthead-row{display:flex;align-items:baseline;justify-content:space-between;max-width:1180px;margin:0 auto;flex-wrap:wrap;gap:12px}
 .masthead-title{font-family:var(--font-display);font-weight:600;font-size:26px;letter-spacing:.2px}
 .masthead-title em{font-style:italic;color:#6e561a;font-weight:400}
-.masthead-sub{font-family:var(--font-mono);font-size:11px;color:#4a5568;letter-spacing:.6px;text-transform:uppercase;margin-top:2px}
+.masthead-sub{font-family:var(--font-mono);font-size:11px;color:var(--ink-soft);letter-spacing:.6px;text-transform:uppercase;margin-top:2px}
 .masthead-actions{display:flex;gap:8px}
-.masthead-actions button{background:transparent;border:1px solid #8b97aa;color:var(--navy);padding:7px 14px;border-radius:var(--radius);cursor:pointer;font-size:12px;font-family:var(--font-mono);letter-spacing:.3px}
-.masthead-actions button:hover{background:#d5dce7;border-color:#5d6f8a}
+.masthead-actions button{background:transparent;border:1px solid #8a7d62;color:var(--ink);padding:7px 14px;border-radius:var(--radius);cursor:pointer;font-size:12px;font-family:var(--font-mono);letter-spacing:.3px}
+.masthead-actions button:hover{background:#e0d5bc;border-color:#6f6248}
 .masthead-actions button.primary{background:var(--rust);border-color:var(--rust);color:#fff5ee}
 .masthead-actions button.primary:hover{background:#92451f}
 
@@ -271,7 +271,7 @@ td{padding:8px 11px;vertical-align:middle}
     <div>
       <div class="masthead-title">Passbook <em>— fund transfer ledger</em></div>
       <div class="masthead-sub">SGD base · Singapore → Philippines · Türkiye · Canada · Hungary</div>
-      <div class="masthead-sub" id="sync-status" style="color:#4a5568">⏳ Connecting…</div>
+      <div class="masthead-sub" id="sync-status" style="color:var(--ink-soft)">⏳ Connecting…</div>
     </div>
     <div class="masthead-actions">
       <button onclick="openAddTx()">+ New entry</button>
@@ -821,7 +821,7 @@ let isSyncing = false;
 
 function setSyncStatus(msg, color){
   const el = document.getElementById('sync-status');
-  if(el){ el.textContent = msg; el.style.color = color || '#4a5568'; }
+  if(el){ el.textContent = msg; el.style.color = color || 'var(--ink-soft)'; }
 }
 
 // Safe UTF-8 base64 decode (handles ₱ and other multi-byte chars without corruption)
