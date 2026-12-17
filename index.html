@@ -346,7 +346,7 @@ td{padding:8px 11px;vertical-align:middle}
   <div class="section-label">Current rates — 1 SGD = X foreign</div>
   <div class="rate-grid" id="rate-grid"></div>
   <div class="section-label">Rate history</div>
-  <div style="display:flex;justify-content:flex-end;margin-bottom:8px"><button class="btn ghost sm" onclick="fillRatesFromLedger()" title="Adds one point per currency per month, averaged from your ledger entries">Fill from ledger</button></div>
+  <div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;margin-bottom:8px"><span id="mkt-status" style="font-size:11px;color:var(--ink-soft);font-family:var(--font-mono)"></span><button class="btn ghost sm" onclick="updateMarketRates()" title="Adds today's market rates (ECB) to the rate history">Get market rates</button><button class="btn ghost sm" onclick="fillRatesFromLedger()" title="Adds one point per currency per month, averaged from your ledger entries">Fill from ledger</button></div>
   <div class="passbook"><table>
     <thead><tr>
       <th>Date</th><th>Currency</th><th>1 SGD =</th><th>1 foreign =</th>
@@ -675,7 +675,7 @@ td{padding:8px 11px;vertical-align:middle}
       <div class="form-row">
         <div class="field">
           <label>Date</label>
-          <input type="date" id="f-date" onchange="onDateChangeRemark()">
+          <input type="date" id="f-date" onchange="onDateChangeRemark();refreshMktRate()">
         </div>
         <div class="field">
           <label>Category</label>
@@ -724,7 +724,7 @@ td{padding:8px 11px;vertical-align:middle}
       <div class="form-row three">
         <div class="field">
           <label>Currency</label>
-          <select id="f-ccy-tx" onchange="updateRatePreview()">
+          <select id="f-ccy-tx" onchange="updateRatePreview();refreshMktRate()">
             <option>PHP</option><option>CAD</option><option>TRY</option>
             <option>EUR</option><option>USD</option><option>HUF</option><option>SGD</option>
           </select>
@@ -744,6 +744,7 @@ td{padding:8px 11px;vertical-align:middle}
           <input type="number" id="f-rate" placeholder="auto from FX table" step="0.0001" oninput="updateRatePreview()">
           <div class="hint">Leave blank to use latest FX rate</div>
           <div class="rate-preview" id="rate-preview"></div>
+          <div class="hint" id="mkt-rate" style="min-height:14px"></div>
         </div>
         <div class="field">
           <label>Platform</label>
@@ -2307,6 +2308,75 @@ function renderFX(){
     </tr>`).join('');
 }
 // A typed-in ledger rate becomes a rate-history point (and updates the card if it is the newest date).
+
+// ===== Market rate suggestion (free ECB-based service; only currency + date are sent) =====
+const MKT_API='https://api.frankfurter.dev/v1/';
+const MKT_CCYS=['PHP','CAD','TRY','EUR','USD','HUF'];
+const mktCache={};
+let mktShownKey='',mktCurrent=null;
+async function fetchMktRates(date,ccys){
+  const url=MKT_API+date+'?base=SGD&symbols='+ccys.join(',');
+  const res=await fetch(url);
+  if(!res.ok)throw new Error('HTTP '+res.status);
+  const j=await res.json();
+  if(!j||!j.rates)throw new Error('bad data');
+  return j;
+}
+async function refreshMktRate(){
+  const box=document.getElementById('mkt-rate');
+  if(!box)return;
+  const ccy=document.getElementById('f-ccy-tx').value;
+  let date=document.getElementById('f-date').value;
+  const key=ccy+'|'+date;
+  if(key===mktShownKey)return;
+  mktShownKey=key;mktCurrent=null;
+  if(ccy==='SGD'||!date){box.textContent='';return;}
+  const today=todaySG();
+  const q=date>today?'latest':date;
+  box.textContent='Checking market rate…';
+  try{
+    let hit=mktCache[ccy+'|'+q];
+    if(!hit){
+      const j=await fetchMktRates(q,[ccy]);
+      const r=parseFloat(j.rates[ccy]);
+      if(!(r>0))throw new Error('no rate');
+      hit={rate:r,date:j.date};
+      mktCache[ccy+'|'+q]=hit;
+    }
+    if(mktShownKey!==key)return;
+    mktCurrent=hit;
+    const rs=(Math.round(hit.rate*10000)/10000).toString();
+    const when=hit.date===date?'':' (rate of '+hit.date+')';
+    box.innerHTML='Market rate'+when+': 1 SGD = '+rs+' '+ccy+' <button type="button" class="btn sm" style="margin-left:6px" onclick="useMktRate()">Use this rate</button>';
+  }catch(e){
+    if(mktShownKey===key)box.textContent='Market rate not available right now';
+  }
+}
+function useMktRate(){
+  if(!mktCurrent)return;
+  document.getElementById('f-rate').value=(Math.round(mktCurrent.rate*10000)/10000);
+  updateRatePreview();
+}
+async function updateMarketRates(){
+  const st=document.getElementById('mkt-status');
+  st.textContent='Getting rates…';
+  try{
+    const j=await fetchMktRates('latest',MKT_CCYS);
+    let added=0;
+    MKT_CCYS.forEach(ccy=>{
+      const r=parseFloat(j.rates[ccy]);
+      if(!(r>0))return;
+      const rr=Math.round(r*10000)/10000;
+      if(db.rates.some(x=>x.ccy===ccy&&x.date===j.date&&x.platform==='Market (ECB)'))return;
+      db.rates.push({id:uid(),date:j.date,ccy,rate:rr,platform:'Market (ECB)',note:'Market rate, not Wise'});
+      added++;
+    });
+    if(added){save();renderFX();}
+    st.textContent=added?('Added '+added+' rates for '+j.date):('Already up to date ('+j.date+')');
+  }catch(e){
+    st.textContent='Could not get rates right now';
+  }
+}
 function addRateFromEntry(tx){
   if(!tx||!tx.ccy||tx.ccy==='SGD')return;
   const r=parseFloat(tx.rate);
@@ -2618,6 +2688,7 @@ function updatePeopleList(){
 }
 function updateRatePreview(){
   const ccy=document.getElementById('f-ccy-tx').value;
+  refreshMktRate();
   document.getElementById('rate-ccy-label').textContent=ccy;
   const manualRate=parseFloat(document.getElementById('f-rate').value);
   const autoRate=getLatestRate(ccy);
