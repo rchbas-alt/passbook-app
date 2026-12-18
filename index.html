@@ -2129,6 +2129,63 @@ function renderCardFlags(){
   }
   box.innerHTML=`<div class="rec-flag"><span class="rec-title">⚑ Card statement not uploaded:</span>${miss.map(x=>`<span class="rec-chip">${stmtLabel(x)}</span>`).join('')}</div>`;
 }
+// ===== Recurring entries manager (list, add/edit form) =====
+let editingRecId=null;
+function rcEsc(t){return String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function recRuleText(rec){
+  if(rec.rule==='lastwd')return 'Last working day of the month';
+  return 'Day '+rec.day+' of each month'+(rec.nextWd?' (next working day if weekend or holiday)':'');
+}
+function rcShowView(which){
+  document.getElementById('rc-list-view').style.display=which==='list'?'':'none';
+  document.getElementById('rc-foot-list').style.display=which==='list'?'':'none';
+  document.getElementById('rc-form-view').style.display=which==='form'?'':'none';
+  document.getElementById('rc-foot-form').style.display=which==='form'?'':'none';
+}
+function openRecurringManager(){
+  editingRecId=null;
+  document.getElementById('rc-title').textContent='Recurring entries';
+  const list=db.recurring||[];
+  document.getElementById('rc-list-view').innerHTML=list.length?list.map(r=>`
+    <div class="rec-row">
+      <div class="rec-main"><div>${rcEsc(recLabel(r))}</div><div class="rec-sub">${rcEsc(r.category)} · ${rcEsc(recRuleText(r))}</div></div>
+      <button class="btn ghost sm" onclick="openRecurringForm('${rcEsc(r.id)}')">Edit</button>
+      <button class="btn sm danger" onclick="deleteRecurring('${rcEsc(r.id)}')">Remove</button>
+    </div>`).join(''):'<div style="font-size:12.5px;color:var(--ink-soft)">No recurring entries yet. Press “+ Add recurring” to set one up.</div>';
+  rcShowView('list');
+  document.getElementById('modal-recurring').classList.add('open');
+}
+function openRecurringForm(id){
+  const rec=id?(db.recurring||[]).find(x=>x.id===id):null;
+  if(id&&!rec)return;
+  editingRecId=rec?rec.id:null;
+  const sel=document.getElementById('rc-cat');
+  if(!sel.options.length){
+    [...document.getElementById('f-category').options].forEach(o=>{
+      const op=document.createElement('option');op.textContent=o.value||o.textContent;op.value=o.value||o.textContent;sel.appendChild(op);
+    });
+  }
+  const cat=rec?rec.category:'Allowance';
+  if(![...sel.options].some(o=>o.value===cat)){
+    const op=document.createElement('option');op.textContent=cat;op.value=cat;sel.appendChild(op);
+  }
+  document.getElementById('rc-title').textContent=rec?'Edit recurring entry':'Add recurring entry';
+  document.getElementById('rc-name').value=rec?rec.name:'';
+  sel.value=cat;
+  document.getElementById('rc-label').value=rec?(rec.label||''):'';
+  document.getElementById('rc-rule').value=rec?rec.rule:'day';
+  document.getElementById('rc-day').value=rec&&rec.day?rec.day:'';
+  document.getElementById('rc-next').checked=!!(rec&&rec.nextWd);
+  updatePeopleList();
+  rcRuleChanged();
+  rcShowView('form');
+  document.getElementById('modal-recurring').classList.add('open');
+}
+function rcRuleChanged(){
+  const last=document.getElementById('rc-rule').value==='lastwd';
+  document.getElementById('rc-day-wrap').style.display=last?'none':'';
+  document.getElementById('rc-next-wrap').style.display=last?'none':'';
+}
 function renderRecurring(){
   renderCardFlags();
   const box=document.getElementById('recurring-flags');
