@@ -493,6 +493,24 @@ td{padding:8px 11px;vertical-align:middle}
         </div>
         <div class="field" id="rc-day-wrap"><label>Day of month</label><input type="number" id="rc-day" min="1" max="31" placeholder="13"></div>
       </div>
+      <div class="form-row">
+        <div class="field"><label>Repeats</label>
+          <select id="rc-every" onchange="rcRuleChanged()">
+            <option value="1">Every month</option><option value="2">Every 2 months</option><option value="3">Every 3 months</option><option value="6">Every 6 months</option><option value="12">Every 12 months</option>
+          </select>
+        </div>
+        <div class="field" id="rc-start-wrap"><label>Starting month</label><input type="month" id="rc-start"></div>
+      </div>
+      <div class="form-row full">
+        <div class="field"><label>Last month (optional)</label><input type="month" id="rc-end"><div class="hint">Leave blank to repeat with no end. It stops being flagged after this month.</div></div>
+      </div>
+      <div class="form-row full">
+        <div class="field"><label style="text-transform:none;letter-spacing:0;font-size:12px"><input type="checkbox" id="rc-card" onchange="rcRuleChanged()" style="width:auto;margin-right:6px">Paid by credit card (the entry is recorded when you pay the card bill)</label></div>
+      </div>
+      <div class="form-row" id="rc-card-wrap">
+        <div class="field"><label>Card statement cut-off day</label><input type="number" id="rc-cut" min="1" max="31" placeholder="15"></div>
+        <div class="field"><label>Card payment due day (next month)</label><input type="number" id="rc-pay" min="1" max="31" placeholder="3"><div class="hint">It is flagged only if there is no entry by that payment due date.</div></div>
+      </div>
       <div class="form-row full" id="rc-next-wrap">
         <div class="field"><label style="text-transform:none;letter-spacing:0;font-size:12px"><input type="checkbox" id="rc-next" style="width:auto;margin-right:6px">If that day is a weekend or Singapore public holiday, use the next working day</label></div>
       </div>
@@ -2040,6 +2058,18 @@ function recDue(rec,ym){
   }
   return isoOf(y,m-1,d);
 }
+function ymIndex(ym){const [y,m]=ym.split('-').map(Number);return y*12+(m-1);}
+function ymLabel(ym){const [y,m]=ym.split('-').map(Number);return new Date(Date.UTC(y,m-1,1)).toLocaleString('en-GB',{month:'short',year:'numeric',timeZone:'UTC'});}
+function recActive(rec,ym){
+  const every=parseInt(rec.every,10)||1;
+  if(rec.end&&ym>rec.end)return false;
+  if(rec.start&&ym<rec.start)return false;
+  if(every>1){
+    if(!rec.start)return true;
+    return (ymIndex(ym)-ymIndex(rec.start))%every===0;
+  }
+  return true;
+}
 function recHasEntry(rec,ym){
   const nm=normName(rec.name).toLowerCase();
   return db.transfers.some(t=>t.date&&t.date.startsWith(ym)&&t.category===rec.category&&normName(t.name).toLowerCase()===nm);
@@ -2051,16 +2081,36 @@ function addMonthYM(ym,n){
 function recLabel(rec){return (rec.label||rec.category)+' · '+rec.name;}
 function recNextDue(rec){
   const today=todaySG(),cur=today.slice(0,7);
-  const c=recDue(rec,cur);
-  return c>=today?c:recDue(rec,addMonthYM(cur,1));
+  let ym=cur;
+  for(let i=0;i<40;i++){
+    if(recActive(rec,ym)){const c=recDue(rec,ym);if(c>=today)return c;}
+    ym=addMonthYM(ym,1);
+  }
+  return null;
+}
+function recCardDeadline(chargeISO,cut,pay){
+  const [y,m,d]=chargeISO.split('-').map(Number);
+  const stmt=ymIndex(chargeISO.slice(0,7))+(d<=cut?0:1);
+  const pi=stmt+1,py=Math.floor(pi/12),pm=pi%12;
+  const last=new Date(Date.UTC(py,pm+1,0)).getUTCDate();
+  return isoOf(py,pm,Math.min(pay,last));
+}
+function recHasEntryRange(rec,fromISO,toISO){
+  const nm=normName(rec.name).toLowerCase();
+  return db.transfers.some(t=>t.date&&t.date>=fromISO&&t.date<=toISO&&t.category===rec.category&&normName(t.name).toLowerCase()===nm);
 }
 function recMissing(){
-  const today=todaySG(),cur=today.slice(0,7),prev=addMonthYM(cur,-1);
+  const today=todaySG(),cur=today.slice(0,7),prev=addMonthYM(cur,-1),prev2=addMonthYM(cur,-2);
   const out=[];
   (db.recurring||[]).forEach(rec=>{
-    [prev,cur].forEach(ym=>{
+    const months=rec.cardPaid?[prev2,prev,cur]:[prev,cur];
+    months.forEach(ym=>{
+      if(!recActive(rec,ym))return;
       const due=recDue(rec,ym);
-      if(due<today&&!recHasEntry(rec,ym))out.push({rec,ym,due});
+      if(rec.cardPaid){
+        const dl=recCardDeadline(due,parseInt(rec.cut,10)||15,parseInt(rec.pay,10)||3);
+        if(dl<today&&!recHasEntryRange(rec,ym+'-01',dl))out.push({rec,ym,due:dl,card:true});
+      }else if(due<today&&!recHasEntry(rec,ym))out.push({rec,ym,due});
     });
   });
   return out.sort((a,b)=>a.due.localeCompare(b.due));
@@ -2133,8 +2183,15 @@ function renderCardFlags(){
 let editingRecId=null;
 function rcEsc(t){return String(t==null?'':t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function recRuleText(rec){
-  if(rec.rule==='lastwd')return 'Last working day of the month';
-  return 'Day '+rec.day+' of each month'+(rec.nextWd?' (next working day if weekend or holiday)':'');
+  const every=parseInt(rec.every,10)||1;
+  let t;
+  if(rec.rule==='lastwd')t='Last working day'+(every>1?'':' of the month');
+  else t='Day '+rec.day+(every>1?'':' of each month')+(rec.nextWd?' (next working day if weekend or holiday)':'');
+  if(every>1)t+=', every '+every+' months';
+  if(rec.cardPaid)t+=', paid by card (cut-off '+(rec.cut||15)+', due '+(rec.pay||3)+')';
+  if(every>1&&rec.start)t+=' from '+ymLabel(rec.start);
+  if(rec.end)t+=(every>1&&rec.start?' to ':', until ')+ymLabel(rec.end);
+  return t;
 }
 function rcShowView(which){
   document.getElementById('rc-list-view').style.display=which==='list'?'':'none';
@@ -2176,6 +2233,12 @@ function openRecurringForm(id){
   document.getElementById('rc-rule').value=rec?rec.rule:'day';
   document.getElementById('rc-day').value=rec&&rec.day?rec.day:'';
   document.getElementById('rc-next').checked=!!(rec&&rec.nextWd);
+  document.getElementById('rc-every').value=String(rec&&rec.every?rec.every:1);
+  document.getElementById('rc-start').value=rec&&rec.start?rec.start:todaySG().slice(0,7);
+  document.getElementById('rc-end').value=rec&&rec.end?rec.end:'';
+  document.getElementById('rc-card').checked=!!(rec&&rec.cardPaid);
+  document.getElementById('rc-cut').value=rec&&rec.cut?rec.cut:15;
+  document.getElementById('rc-pay').value=rec&&rec.pay?rec.pay:3;
   updatePeopleList();
   rcRuleChanged();
   rcShowView('form');
@@ -2185,6 +2248,8 @@ function rcRuleChanged(){
   const last=document.getElementById('rc-rule').value==='lastwd';
   document.getElementById('rc-day-wrap').style.display=last?'none':'';
   document.getElementById('rc-next-wrap').style.display=last?'none':'';
+  document.getElementById('rc-start-wrap').style.display=document.getElementById('rc-every').value==='1'?'none':'';
+  document.getElementById('rc-card-wrap').style.display=document.getElementById('rc-card').checked?'':'none';
 }
 function renderRecurring(){
   renderCardFlags();
@@ -2197,7 +2262,7 @@ function renderRecurring(){
     box.innerHTML=`<div class="rec-flag ok"><span class="rec-title">${msg}</span>${manage}</div>`;
     return;
   }
-  const chips=miss.map(x=>`<span class="rec-chip" title="${recLabel(x.rec)}">${recLabel(x.rec)} — due ${fmtDueShort(x.due)}</span>`);
+  const chips=miss.map(x=>`<span class="rec-chip" title="${recLabel(x.rec)}">${recLabel(x.rec)} — ${x.card?'card bill was due':'due'} ${fmtDueShort(x.due)}</span>`);
   box.innerHTML=`<div class="rec-flag"><span class="rec-title">⚑ No entry yet:</span>${chips.join('')}${manage}</div>`;
 }
 function saveRecurring(){
@@ -2207,12 +2272,22 @@ function saveRecurring(){
   const day=parseInt(document.getElementById('rc-day').value,10)||null;
   if(!name){alert('Please enter the person / payee name.');return;}
   if(rule==='day'&&(!day||day<1||day>31)){alert('Please enter a day of the month between 1 and 31.');return;}
+  const every=parseInt(document.getElementById('rc-every').value,10)||1;
+  const start=every>1?document.getElementById('rc-start').value:'';
+  const end=document.getElementById('rc-end').value;
+  const cardPaid=document.getElementById('rc-card').checked;
+  const cut=parseInt(document.getElementById('rc-cut').value,10),pay=parseInt(document.getElementById('rc-pay').value,10);
+  if(cardPaid&&!(cut>=1&&cut<=31&&pay>=1&&pay<=31)){alert('Please enter the card cut-off day and payment due day (1 to 31).');return;}
+  if(every>1&&!start){alert('Please choose the starting month.');return;}
+  if(end&&start&&end<start){alert('The last month cannot be before the starting month.');return;}
   const rec={
     id:editingRecId||uid(),
     label:document.getElementById('rc-label').value.trim(),
     name,category,rule,
     day:rule==='day'?day:null,
-    nextWd:rule==='day'&&document.getElementById('rc-next').checked
+    nextWd:rule==='day'&&document.getElementById('rc-next').checked,
+    every,start:start||null,end:end||null,
+    cardPaid,cut:cardPaid?cut:null,pay:cardPaid?pay:null
   };
   if(!db.recurring)db.recurring=[];
   if(editingRecId)db.recurring=db.recurring.map(x=>x.id===editingRecId?rec:x);
